@@ -359,10 +359,10 @@
       });
     }
     const pointers = new Map();
-    let tap = null, lastTap = null;
+    let tap = null, lastTap = null, twoFinger = null;
     function cancelGesture() {
       const captured = [...pointers.keys()];
-      pointers.clear(); tap = null; lastTap = null;
+      pointers.clear(); tap = null; lastTap = null; twoFinger = null;
       for (const id of captured) {
         if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
       }
@@ -430,13 +430,68 @@
       const r = canvas.getBoundingClientRect();
       return {x: event.clientX - r.left, y: event.clientY - r.top};
     }
-    function pairGeometry() {
-      const [a, b] = pointers.values();
-      return {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, span: Math.hypot(a.x - b.x, a.y - b.y)};
+    function touchPair(event) {
+      // TouchEvent gives both positions in the same sample, even when the fingers
+      // land on different district paths. Successive pointermoves do not.
+      const touches = Array.from(event.touches).filter(touch => canvas.contains(touch.target));
+      if (touches.length !== 2) return null;
+      const [a, b] = touches.sort((a, b) => a.identifier - b.identifier);
+      return {
+        a, b,
+        x: (a.clientX + b.clientX) / 2,
+        y: (a.clientY + b.clientY) / 2,
+        span: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+      };
     }
+    function startTwoFinger(event) {
+      const pair = touchPair(event);
+      twoFinger = pair ? {start: pair, previous: pair, mode: null, firstMotion: null} : null;
+    }
+    function recognizeTwoFinger(gesture, pair) {
+      const start = gesture.start;
+      const dxA = pair.a.clientX - start.a.clientX, dxB = pair.b.clientX - start.b.clientX;
+      const dyA = pair.a.clientY - start.a.clientY, dyB = pair.b.clientY - start.b.clientY;
+      const dy = Math.abs(pair.y - start.y);
+      const centerTravel = Math.hypot(pair.x - start.x, pair.y - start.y);
+      const spread = Math.abs(pair.span - start.span);
+      // Common vertical travel wins over incidental changes in finger spacing.
+      const bothVertical = Math.abs(dyA) >= Math.max(2, Math.abs(dxA))
+        && Math.abs(dyB) >= Math.max(2, Math.abs(dxB));
+      if (dyA * dyB > 0 && dy >= 5 && (bothVertical || dy >= spread * .72)) return 'scroll';
+      if (spread < Math.max(7, start.span * .025) || spread < centerTravel * 1.15) return null;
+      const travelA = Math.hypot(dxA, dyA);
+      const travelB = Math.hypot(dxB, dyB);
+      if (Math.min(travelA, travelB) >= 2) return 'pinch';
+      // A stationary finger can anchor a pinch. Briefly wait for the other
+      // contact to catch up before interpreting an asynchronous swipe as one.
+      const now = performance.now();
+      gesture.firstMotion ??= now;
+      return now - gesture.firstMotion >= 70 ? 'pinch' : null;
+    }
+    canvas.addEventListener('touchstart', startTwoFinger, {passive:true});
+    canvas.addEventListener('touchmove', event => {
+      if (!twoFinger) return;
+      const pair = touchPair(event);
+      if (!pair) return;
+      const from = twoFinger.previous;
+      twoFinger.mode ??= recognizeTwoFinger(twoFinger, pair);
+      if (!twoFinger.mode) return;
+      if (twoFinger.mode === 'scroll') {
+        // Coordinates are relative to the screen so moving the page cannot
+        // feed back into the next scroll delta.
+        window.scrollBy({top: from.y - pair.y, behavior: 'instant'});
+      } else if (from.span > 1 && pair.span > 1) {
+        const rect = canvas.getBoundingClientRect();
+        zoomAt(pair.span / from.span, from.x - rect.left, from.y - rect.top,
+          pair.x - rect.left, pair.y - rect.top);
+      }
+      twoFinger.previous = pair;
+    }, {passive:true});
+    canvas.addEventListener('touchend', startTwoFinger, {passive:true});
+    canvas.addEventListener('touchcancel', startTwoFinger, {passive:true});
     canvas.addEventListener('pointerdown', event => {
       if (event.button !== 0) return;
-      const point = viewportPoint(event);
+      const point = {x: event.clientX, y: event.clientY};
       pointers.set(event.pointerId, point);
       canvas.setPointerCapture(event.pointerId);
       if (pointers.size === 1) {
@@ -448,14 +503,7 @@
     canvas.addEventListener('pointermove', event => {
       const previous = pointers.get(event.pointerId);
       if (!previous) return;
-      const point = viewportPoint(event);
-      if (pointers.size === 2) {
-        const from = pairGeometry();
-        pointers.set(event.pointerId, point);
-        const to = pairGeometry();
-        if (from.span > 1 && to.span > 1) zoomAt(to.span / from.span, from.x, from.y, to.x, to.y);
-        return;
-      }
+      const point = {x: event.clientX, y: event.clientY};
       pointers.set(event.pointerId, point);
       if (pointers.size !== 1) return;
       const anchor = tap || previous;
@@ -470,7 +518,7 @@
       tap = null;
       if (event.type !== 'pointerup') { lastTap = null; return; }
       if (!activation?.code || pointers.size) return;
-      const point = viewportPoint(event), now = performance.now();
+      const point = {x: event.clientX, y: event.clientY}, now = performance.now();
       if (Math.hypot(point.x - activation.x, point.y - activation.y) > 5) return;
       const twice = lastTap?.code === activation.code && now - lastTap.time < 430
         && Math.hypot(lastTap.x - point.x, lastTap.y - point.y) < 16;
@@ -488,16 +536,14 @@
       if (code) choose(code);
     });
     canvas.addEventListener('wheel', event => {
-      if (!event.deltaY) return;
-      const minimum = fitScale();
-      const [x, y] = centeredOffset(scale);
-      const atHome = scale <= minimum * 1.0001 && Math.abs(tx - x) < .5 && Math.abs(ty - y) < .5;
-      if (!event.ctrlKey && ((event.deltaY > 0 && atHome) || (event.deltaY < 0 && scale >= minimum * maxZoom))) return;
+      // Browsers expose trackpad pinching as Ctrl+wheel. Ordinary wheel
+      // events (including inertial trackpad scrolling) belong to the page.
+      if (!event.ctrlKey || !event.deltaY) return;
       event.preventDefault();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1;
       const delta = Math.max(-180, Math.min(180, event.deltaY * unit));
       const point = viewportPoint(event);
-      zoomAt(Math.exp(-delta * (event.ctrlKey ? .009 : .0025)), point.x, point.y);
+      zoomAt(Math.exp(-delta * .009), point.x, point.y);
     }, {passive:false});
     canvas.addEventListener('keydown', event => {
       if (event.key === 'Enter' || event.key === ' ') {

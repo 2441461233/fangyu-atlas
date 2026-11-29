@@ -6,7 +6,7 @@
 <title>方域 · 中国地域人文图谱</title>
 <meta name="description" content="从市到县，在中国地图上探索民族构成、地区人文与当地故事。">
 <link rel="icon" href="assets/mark.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=2">
-<script src="geo.js" defer></script><script src="atlas-map.js?v=2" defer></script>
+<script src="geo.js" defer></script><script src="atlas-map.js?v=3" defer></script>
 <script src="population.js" defer></script><script src="regions.js" defer></script><script src="heights.js" defer></script><script src="culture.js" defer></script><script src="monuments.js" defer></script><script src="app.js?v=2" defer></script>
 </head>
 <body>
@@ -23,7 +23,7 @@
 <div class="explorer">
 <section class="map-card" aria-label="中国互动地图">
 <header class="map-head"><span class="map-title"><i data-icon="map"></i><span id="map-heading">全国地图</span></span><button id="layer-btn" class="layer"><i data-icon="layers"></i><span id="layer-label">地图图层</span><i data-icon="chevron"></i></button></header>
-<div class="map-stage"><div id="atlas-map" aria-label="选择地图上的地区"></div><div class="compass" aria-hidden="true"><b>N</b><svg viewBox="0 0 22 36"><path d="M11 1 19 32 11 24Z" fill="#e8ebdc"/><path d="M11 1 3 32 11 24Z" fill="#78a1b9"/></svg></div>
+<div class="map-stage"><div id="atlas-map" aria-label="选择地图上的地区" aria-description="双指同向上下滑动可滚动网页，张开或捏合可缩放地图。"></div><div class="compass" aria-hidden="true"><b>N</b><svg viewBox="0 0 22 36"><path d="M11 1 19 32 11 24Z" fill="#e8ebdc"/><path d="M11 1 3 32 11 24Z" fill="#78a1b9"/></svg></div>
 <div class="map-tools" role="group" aria-label="地图视图">
   <div class="map-zoom">
     <button id="map-minus" aria-label="缩小地图" title="缩小"><i data-icon="minus"></i></button>
