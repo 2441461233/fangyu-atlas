@@ -93,13 +93,36 @@
   document.addEventListener('keydown',e=>{if(e.key==='/'&&!sheet.open&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){e.preventDefault();$('search').focus();}});
   function choose(code, drill=false, fromMap=false, updateHash=true) {
     const rec=geo.get(code);if(!rec)return;
+    const changed=rec.code!==current?.code;
     current=rec;clearSearch();$('search').value='';close();
     if(!fromMap)map?.select(code,{drill});
-    if(updateHash && location.hash!=='#area='+rec.code)history.pushState(null,'','#area='+rec.code);
-    render();scopeLabel();
+    if(updateHash && location.hash!=='#area='+rec.code){
+      history.pushState({atlasScope:map.getScope().code},'','#area='+rec.code);
+    }
+    if(changed)render();
+    scopeLabel();
   }
   function scopeLabel(record) {
-    const scope=record||map?.getScope();$('map-heading').textContent=scope && scope.code!==COUNTRY?scope.name+'地图':'全国地图';
+    const scope=record||map?.getScope();
+    if(!scope)return;
+    $('map-heading').textContent=scope.code===COUNTRY?'全国地图':scope.name+'地图';
+    $('map-reset').hidden=scope.code===COUNTRY;
+    const focusScope=current.level==='county'?current.parent:current.code;
+    $('focus-map').hidden=focusScope===scope.code;
+    $('focus-map').querySelector('span').textContent=current.level==='city'?'展开县区地图':'定位到地图';
+  }
+  function rememberScope(){
+    const code=map?.getScope().code;
+    if(code && history.state?.atlasScope!==code){
+      history.replaceState({...history.state,atlasScope:code},'');
+    }
+  }
+  function viewControls({zoom,canZoomIn,canZoomOut,canFit}){
+    const value=Math.round(zoom*100)+'%';
+    if($('map-zoom-value').textContent!==value)$('map-zoom-value').textContent=value;
+    $('map-minus').disabled=!canZoomOut;
+    $('map-plus').disabled=!canZoomIn;
+    $('map-fit').disabled=!canFit;
   }
   function regionData(key,code) {
     const rows=indexed[key].get(code)||[];
@@ -291,6 +314,12 @@
   $('nav-index').onclick=()=>openIndex();$('nav-map').onclick=()=>{close();map.reset();scopeLabel();document.querySelector('.explorer').scrollIntoView({block:'nearest'});};
   $('explore-children').onclick=()=>openIndex(geo.children(current.code).length?current.code:current.parent);
   $('open-sources').onclick=showSources;$('foot-sources').onclick=showSources;$('map-source').onclick=mapCredits;$('all-stories').onclick=showStories;$('pop-info').onclick=showPop;
+  $('map-fit').onclick=()=>map.fitScope();
+  $('focus-map').onclick=()=>{
+    map.drill(current.code);
+    const stage=$('atlas-map'),rect=stage.getBoundingClientRect();
+    if(rect.top<0 || rect.bottom>window.innerHeight)stage.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  };
   $('map-plus').onclick=()=>map.zoomBy(1.35);$('map-minus').onclick=()=>map.zoomBy(1/1.35);$('map-reset').onclick=()=>{map.reset();scopeLabel();};
   document.addEventListener('click',e=>{
     const b=e.target.closest('button');if(!b)return;
@@ -307,8 +336,21 @@
   const hashCode=()=>new URLSearchParams(location.hash.slice(1)).get('area');
   if(!geo?.mount){$('atlas-map').textContent='地图文件加载失败，请刷新重试。';return;}
   current=geo.get(hashCode()||DEFAULT)||geo.get(DEFAULT);
-  map=geo.mount($('atlas-map'),{selected:current.code,featured:quick.map(r=>r[0]),onSelect:record=>choose(record.code,false,true),onScope:scopeLabel});
-  if(hashCode())map.select(current.code,{drill:true});
-  addEventListener('popstate',()=>{if(!hashCode())map.reset();choose(geo.get(hashCode()||DEFAULT)?.code||DEFAULT,Boolean(hashCode()),false,false);});
+  map=geo.mount($('atlas-map'),{
+    selected:current.code,featured:quick.map(r=>r[0]),onView:viewControls,
+    onSelect:record=>choose(record.code,false,true),
+    onScope:record=>{scopeLabel(record);queueMicrotask(rememberScope);}
+  });
+  function restoreScope(){
+    const saved=history.state?.atlasScope;
+    const target=(saved && geo.get(saved)?.code) || (hashCode()?current.code:COUNTRY);
+    map.drill(target);
+    rememberScope();
+  }
+  if(hashCode() || history.state?.atlasScope)restoreScope();else rememberScope();
+  addEventListener('popstate',()=>{
+    choose(geo.get(hashCode()||DEFAULT)?.code||DEFAULT,false,false,false);
+    restoreScope();
+  });
   render();scopeLabel();
 })();

@@ -5,9 +5,9 @@
 <meta name="theme-color" content="#f5f5f1">
 <title>方域 · 中国地域人文图谱</title>
 <meta name="description" content="从市到县，在中国地图上探索民族构成、地区人文与当地故事。">
-<link rel="icon" href="assets/mark.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css">
-<script src="geo.js" defer></script><script src="atlas-map.js" defer></script>
-<script src="population.js" defer></script><script src="regions.js" defer></script><script src="heights.js" defer></script><script src="culture.js" defer></script><script src="monuments.js" defer></script><script src="app.js" defer></script>
+<link rel="icon" href="assets/mark.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=2">
+<script src="geo.js" defer></script><script src="atlas-map.js?v=2" defer></script>
+<script src="population.js" defer></script><script src="regions.js" defer></script><script src="heights.js" defer></script><script src="culture.js" defer></script><script src="monuments.js" defer></script><script src="app.js?v=2" defer></script>
 </head>
 <body>
 <header class="mast"><div class="wrap mast-in">
@@ -24,7 +24,15 @@
 <section class="map-card" aria-label="中国互动地图">
 <header class="map-head"><span class="map-title"><i data-icon="map"></i><span id="map-heading">全国地图</span></span><button id="layer-btn" class="layer"><i data-icon="layers"></i><span id="layer-label">地图图层</span><i data-icon="chevron"></i></button></header>
 <div class="map-stage"><div id="atlas-map" aria-label="选择地图上的地区"></div><div class="compass" aria-hidden="true"><b>N</b><svg viewBox="0 0 22 36"><path d="M11 1 19 32 11 24Z" fill="#e8ebdc"/><path d="M11 1 3 32 11 24Z" fill="#78a1b9"/></svg></div>
-<div class="map-tools"><button id="map-plus" aria-label="放大地图" title="放大"><i data-icon="plus"></i></button><button id="map-minus" aria-label="缩小地图" title="缩小"><i data-icon="minus"></i></button><button id="map-reset" aria-label="返回全国地图" title="全国视图"><i data-icon="target"></i></button></div></div>
+<div class="map-tools" role="group" aria-label="地图视图">
+  <div class="map-zoom">
+    <button id="map-minus" aria-label="缩小地图" title="缩小"><i data-icon="minus"></i></button>
+    <span id="map-zoom-value" aria-label="地图缩放比例">100%</span>
+    <button id="map-plus" aria-label="放大地图" title="放大"><i data-icon="plus"></i></button>
+  </div>
+  <button class="map-tool-label" id="map-fit" title="恢复当前地图的初始大小和位置"><i data-icon="target"></i>复位视图</button>
+  <button class="map-tool-label" id="map-reset" aria-label="返回全国地图" hidden>返回全国</button>
+</div></div>
 <div class="map-legend"><div id="legend"><span class="key-dot"></span>精选地区<span class="key-active"></span>当前选中</div><button class="map-credit" id="map-source">天地图 · 地图资料</button></div>
 <div class="places"><span class="places-label"><i data-icon="compass"></i>快速探索</span><div id="quick-places"></div></div>
 </section>
@@ -32,7 +40,7 @@
 <header class="region-head" id="region-head"><div class="region-copy"><div class="region-path" id="region-path"></div><h2 id="region-name">延边朝鲜族自治州</h2><div id="tags" class="tags"></div></div></header>
 <div class="pop-block"><div class="section-title"><h3><i data-icon="chart"></i><span id="pop-heading">民族构成</span></h3><button id="pop-info" class="round-info" aria-label="民族统计来源" title="民族统计来源"><i data-icon="info"></i></button></div>
 <p class="meta" id="pop-meta"></p><div id="topic-value" hidden></div><div id="pop-body"></div><div id="population-source"></div></div>
-<div class="profile-footer"><button id="explore-children"><i data-icon="grid"></i><span>浏览下辖地区</span><i data-icon="right"></i></button></div>
+<div class="profile-footer"><button id="focus-map"><i data-icon="map"></i><span>展开地区地图</span></button><button id="explore-children"><i data-icon="grid"></i><span>浏览下辖地区</span><i data-icon="right"></i></button></div>
 </section></div>
 <div class="lower">
 <section class="detail-card faces"><div class="detail-head"><h3><i data-icon="scan"></i>人物图像与身高</h3><span class="tag-ai"><i data-icon="spark"></i>AI 人物示意</span></div>

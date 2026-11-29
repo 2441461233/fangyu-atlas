@@ -104,24 +104,57 @@
     let scopeVersion = 0;
     const featured = (options.featured || ['222400']).map(value => api.get(typeof value === 'object' ? value.code : value)).filter(Boolean);
     function toScreen(x, y) { return [x * scale + tx, y * scale + ty]; }
-    function screenGeo(point) { return toScreen(...project(...point)); }
     function currentBounds() {
       return scope === national ? countryBounds : (api.get(scope)?.bounds || countryBounds);
     }
-    function fit() {
+    const maxZoom = 20;
+    let scopeNeedsRetry = false;
+    let lastReportedView;
+    function fitScale() {
       const [left, top, right, bottom] = currentBounds();
       const px = scope === national ? Math.min(26, width * .06) : Math.min(74, width * .13);
       const py = scope === national ? Math.min(14, height * .043) : Math.min(45, height * .14);
-      scale = Math.min((width - px * 2) / Math.max(.1, right - left), (height - py * 2) / Math.max(.1, bottom - top));
-      tx = width / 2 - scale * (left + right) / 2;
-      ty = height / 2 - scale * (top + bottom) / 2;
+      return Math.min((width - px * 2) / Math.max(.1, right - left), (height - py * 2) / Math.max(.1, bottom - top));
+    }
+    function centeredOffset(atScale) {
+      const [left, top, right, bottom] = currentBounds();
+      return [width / 2 - (left + right) / 2 * atScale, height / 2 - (top + bottom) / 2 * atScale];
+    }
+    function notifyView() {
+      const zoom = scale / fitScale();
+      const [x, y] = centeredOffset(scale);
+      const canFit = zoom > 1.0001 || Math.abs(tx - x) > .5 || Math.abs(ty - y) > .5;
+      if (lastReportedView?.zoom === zoom && lastReportedView.canFit === canFit) return;
+      lastReportedView = {zoom, canZoomIn: zoom < maxZoom - .0001, canZoomOut: zoom > 1.0001, canFit};
+      options.onView?.(lastReportedView);
+    }
+    function fit() {
+      scale = fitScale();
+      [tx, ty] = centeredOffset(scale);
+      updateTransform();
+    }
+    function boundedMove(x, y, atScale) {
+      // Keep the edges of the active region within reach even after a long fling.
+      const [left, top, right, bottom] = currentBounds();
+      const [cx, cy] = centeredOffset(atScale);
+      const travel = (span, viewport) => Math.max(0, (span - viewport) / 2) + Math.min(span, viewport) * .16;
+      const dx = travel((right - left) * atScale, width);
+      const dy = travel((bottom - top) * atScale, height);
+      const nextX = Math.max(cx - dx, Math.min(cx + dx, x));
+      const nextY = Math.max(cy - dy, Math.min(cy + dy, y));
+      if (scale === atScale && tx === nextX && ty === nextY) return;
+      tx = nextX; ty = nextY; scale = atScale;
       updateTransform();
     }
     function inScreen(x,y,margin = 12) { return x >= margin && y > margin && x <= width - margin && y < height - margin; }
     function textNode(label, x, y, attrs) {
       return svgNode('text', {x, y, class: 'map-label', 'font-size': 10, fill: '#b8ced8', ...attrs}, label);
     }
+    let lastInset;
     function drawInset() {
+      const key=scope===national && width>=300 ? width+"x"+height : null;
+      if(key===lastInset) return;
+      lastInset=key;
       inset.replaceChildren();
       if (scope !== national || width < 300) return;
       const w = width >= 530 ? 54 : 42, h = w * 1.38, x = width - w - 55, y = height - h - 9;
@@ -136,62 +169,116 @@
       cropped.append(chart); inset.append(cropped);
       inset.append(svgNode('rect',{x:x+.5,y:y+h-13,width:w-1,height:12,fill:'#1b3b59',opacity:'.9'}),textNode('南海诸岛',x+w/2,y+h-6.2,{'font-size':8,'letter-spacing':.6,fill:'#acc0cf'}));
     }
-    function drawMarkers() {
-      ink.replaceChildren();
-      const occupied = [];
-      const pinPositions = [];
-      const overlaps = b => occupied.some(a => b[0] < a[2] + 3 && b[2] > a[0] - 3 && b[1] < a[3] + 3 && b[3] > a[1] - 3);
-      function labelRecord(rec, active) {
-        const [x,y] = screenGeo(rec.center);
-        if (!inScreen(x,y,4)) return;
-        pinPositions.push([x,y]);
-        const label = active ? rec.name : shortMarker(rec.name);
-        const group = svgNode('g', {'data-adcode':rec.code, class:'pin geo-focus',role:'button',tabindex:0,'aria-label':rec.name});
-        group.append(svgNode('title',{},rec.name));
-        if (active) {
-          group.append(svgNode('circle',{cx:x,cy:y,r:11.5,fill:'#e0ba72','fill-opacity':.12,stroke:'#f4d796','stroke-opacity':.5,'stroke-width':.7}));
-          group.append(svgNode('circle',{cx:x,cy:y,r:6,fill:'#203d58',stroke:'#f1d18a','stroke-width':1.35}));
-        }
-        group.append(svgNode('circle',{cx:x,cy:y,r:active?2.9:2.7,fill:active?'#ffe39f':'#e8c386',stroke:'#f6da9e','stroke-width':.65}));
-        const font = active ? 11.5 : 10.5, w = label.length*font+(active?12:0), h = active?19:13;
-        const choices = [[x+10,y-h-3],[x+10,y+4],[x-w-11,y-h-3],[x-w-11,y+4],[x-w/2,y-h-10]];
-        let choice = choices.find(([l,t])=>l>=4 && l+w<=width-4 && t>=3 && t+h<height-4 && !overlaps([l,t,l+w,t+h]));
-        if (!choice && active) choice = [Math.min(width-w-3,Math.max(3,x+6)),Math.max(3,y-h-6)];
-        if (choice) {
-          const [left,top]=choice;
-          if(active) group.append(svgNode('rect',{x:left,y:top,width:w,height:h,rx:3,fill:'#203c55','fill-opacity':.94,stroke:'#ba9a65','stroke-width':.65}));
-          group.append(textNode(label,left+w/2,top+h/2+.8,{'font-size':font,fill:active?'#ffe2a7':'#f6d595','font-weight':active?'600':'500'}));
-          occupied.push([left,top,left+w,top+h]);
-        }
-        group.append(svgNode('circle',{cx:x,cy:y,r:9,fill:'transparent'}));
-        ink.append(group);
-      }
-      const selectedRecord=api.get(selected);
-      const inScope = r => scope===national || r.code===scope || api.ancestors(r.code).some(a=>a.code===scope);
-      if(selectedRecord && selectedRecord.code!==national && inScope(selectedRecord)) labelRecord(selectedRecord,true);
-      for (const rec of featured) {
-        if (rec.code===selected || rec.code===scope || !inScope(rec)) continue;
-        const [x,y]=screenGeo(rec.center);
-        if (!pinPositions.some(p=>Math.hypot(p[0]-x,p[1]-y)<11)) labelRecord(rec,false);
-      }
-      const background = svgNode('g',{'pointer-events':'none'});
-      function quietLabel(name,x,y,attrs) {
-        const size=+attrs['font-size']||10,w=name.length*(size+1);
-        const box=[x-w/2,y-size/2,x+w/2,y+size/2];
-        if (!inScreen(x,y,14) || overlaps(box) || pinPositions.some(p=>Math.abs(x-p[0])<w/2+6 && Math.abs(y-p[1])<size/2+4)) return;
-        occupied.push(box); background.append(textNode(name,x,y,attrs));
-      }
+    const backgroundLabels = svgNode('g', {'pointer-events':'none'});
+    ink.append(backgroundLabels);
+    const pins = new Map();
+    let places = [], labelScope = null, viewFrame = 0;
+    function getPin(rec) {
+      if (pins.has(rec.code)) return pins.get(rec.code);
+      const group = svgNode('g', {'data-adcode':rec.code,class:'pin geo-focus',role:'button',tabindex:0,'aria-label':rec.name});
+      const halo = svgNode('g');
+      halo.append(svgNode('circle',{r:11.5,fill:'#e0ba72','fill-opacity':.12,stroke:'#f4d796','stroke-opacity':.5,'stroke-width':.7}),
+        svgNode('circle',{r:6,fill:'#203d58',stroke:'#f1d18a','stroke-width':1.35}));
+      const dot = svgNode('circle',{r:2.7,stroke:'#f6da9e','stroke-width':.65});
+      const badge = svgNode('g');
+      const backing = svgNode('rect',{rx:3,fill:'#203c55','fill-opacity':.94,stroke:'#ba9a65','stroke-width':.65});
+      const name = textNode('',0,0);
+      badge.append(backing,name);
+      group.append(svgNode('title',{},rec.name),halo,dot,badge,svgNode('circle',{r:9,fill:'transparent'}));
+      ink.append(group);
+      const pin = {group,halo,dot,badge,backing,name,point:project(...rec.center)};
+      pins.set(rec.code,pin);
+      return pin;
+    }
+    function visible(node, show) {
+      const hidden=node.hasAttribute('display');
+      if (show && hidden) node.removeAttribute('display');
+      else if (!show && !hidden) node.setAttribute('display','none');
+    }
+    function prepareLabels() {
+      if (labelScope===scope) return;
+      labelScope=scope;
+      places=[];
+      const add=(name,location,category)=>{
+        const context=category==='context';
+        const node=textNode(name,0,0,{
+          'font-size':context?9.2:10,'letter-spacing':context?3:category==='province'?1.9:.45,
+          fill:context?'#a0b4c8':category==='province'?'#dbe6ea':'#d5e4e9',opacity:context?.58:.94,
+        });
+        places.push({name,point:project(...location),node,category});
+      };
       if(scope===national) {
-        for (const [name,lon,lat] of provinceLabels) quietLabel(name,...screenGeo([lon,lat]),{'font-size':width<480?9.2:11,'letter-spacing':1.9,'fill':'#dbe6ea',opacity:.94});
-        for (const [name,lon,lat] of contextLabels) quietLabel(name,...screenGeo([lon,lat]),{'font-size':9.2,'letter-spacing':3,fill:'#a0b4c8',opacity:.58});
-      } else for(const rec of labels) if(rec.code!==selected) quietLabel(shortName(rec.name),...screenGeo(rec.center),{'font-size':10,'letter-spacing':.45,'fill':'#d5e4e9'});
-      ink.prepend(background);
+        for(const [name,lon,lat] of provinceLabels) add(name,[lon,lat],'province');
+        for(const [name,lon,lat] of contextLabels) add(name,[lon,lat],'context');
+      } else {
+        for(const rec of labels) add(shortName(rec.name),rec.center,rec.code);
+      }
+      backgroundLabels.replaceChildren(...places.map(item=>item.node));
+    }
+    function drawMarkers() {
+      prepareLabels();
+      const occupied=[], points=[], retained=new Set();
+      const overlaps=box=>occupied.some(a=>box[0]<a[2]+3 && box[2]>a[0]-3 && box[1]<a[3]+3 && box[3]>a[1]-3);
+      function positionPin(rec, active) {
+        const pin=getPin(rec);
+        retained.add(rec.code);
+        const [x,y]=toScreen(...pin.point);
+        const shown=inScreen(x,y,4) && (active || !points.some(p=>Math.hypot(p[0]-x,p[1]-y)<11));
+        visible(pin.group,shown);
+        if (!shown) return;
+        points.push([x,y]);
+        pin.group.setAttribute('transform','translate('+x+' '+y+')');
+        if(pin.active!==active) {
+          pin.active=active;pin.label=active?rec.name:shortMarker(rec.name);
+          const font=active?11.5:10.5;
+          pin.width=pin.label.length*font+(active?12:0);pin.height=active?19:13;
+          visible(pin.halo,active);visible(pin.backing,active);
+          pin.dot.setAttribute('fill',active?'#ffe39f':'#e8c386');
+          pin.name.textContent=pin.label;
+          pin.name.setAttribute('fill',active?'#ffe2a7':'#f6d595');
+          pin.name.setAttribute('font-size',font);pin.name.setAttribute('font-weight',active?'600':'500');
+          pin.name.setAttribute('x',pin.width/2);pin.name.setAttribute('y',pin.height/2+.8);
+          pin.backing.setAttribute('width',pin.width);pin.backing.setAttribute('height',pin.height);
+        }
+        const w=pin.width,h=pin.height;
+        const positions=[[10,-h-3],[10,4],[-w-11,-h-3],[-w-11,4],[-w/2,-h-10]];
+        let choice=positions.find(([dx,dy])=>x+dx>=4 && x+dx+w<=width-4 && y+dy>=3 && y+dy+h<height-4 && !overlaps([x+dx,y+dy,x+dx+w,y+dy+h]));
+        if(!choice && active) choice=[Math.min(width-w-3,Math.max(3,x+6))-x,Math.max(3,y-h-6)-y];
+        visible(pin.badge,Boolean(choice));
+        if(choice) {
+          const [dx,dy]=choice;
+          pin.badge.setAttribute('transform','translate('+dx+' '+dy+')');
+          occupied.push([x+dx,y+dy,x+dx+w,y+dy+h]);
+        }
+      }
+      const inScope = rec=>scope===national || rec.code===scope || api.ancestors(rec.code).some(a=>a.code===scope);
+      const chosen=api.get(selected);
+      if(chosen && chosen.code!==national && inScope(chosen)) positionPin(chosen,true);
+      for(const rec of featured) if(rec.code!==selected && rec.code!==scope && inScope(rec)) positionPin(rec,false);
+      for(const [code,pin] of pins) if(!retained.has(code)){pin.group.remove();pins.delete(code);}
+      for(const place of places) {
+        const [x,y]=toScreen(...place.point);
+        const size=place.category==='province'?(width<480?9.2:11):place.category==='context'?9.2:10;
+        const w=place.name.length*(size+1),box=[x-w/2,y-size/2,x+w/2,y+size/2];
+        const shown=place.category!==selected && inScreen(x,y,14) && !overlaps(box) && !points.some(p=>Math.abs(x-p[0])<w/2+6 && Math.abs(y-p[1])<size/2+4);
+        visible(place.node,shown);
+        if(shown){
+          if(place.size!==size){place.node.setAttribute('font-size',size);place.size=size;}
+          place.node.setAttribute('transform','translate('+x+' '+y+')');occupied.push(box);
+        }
+      }
     }
     function updateTransform() {
-      const transform='translate('+tx+' '+ty+') scale('+scale+')';
-      world.setAttribute('transform',transform);
-      terrainImage.setAttribute('transform',transform);
-      drawMarkers();
+      if(viewFrame || destroyed) return;
+      viewFrame=requestAnimationFrame(()=>{
+        viewFrame=0;
+        if(destroyed)return;
+        const transform='translate('+tx+' '+ty+') scale('+scale+')';
+        world.setAttribute('transform',transform);
+        terrainImage.setAttribute('transform',transform);
+        drawMarkers();
+        notifyView();
+      });
     }
     function drawSelection() {
       focusOutline.replaceChildren();
@@ -199,9 +286,27 @@
       if (!path || selected===national) return;
       focusOutline.append(svgNode('path',{d:path,class:'map-ink',fill:colored?'none':'#d7b778','fill-opacity':.53,stroke:'#f0d394','stroke-width':1.15,'fill-rule':'evenodd'}));
     }
+    const areaCache=new Map(), provincialLines=svgNode('g');
+    for(const rec of provinces) {
+      provincialLines.append(svgNode('path',{d:geometry.paths[rec.code],fill:'none',stroke:'#bad0d6','stroke-opacity':.62,'stroke-width':.78,class:'map-ink'}));
+    }
+    outlines.append(svgNode('path',{d:geometry.rivers,fill:'none',stroke:'#82b7cc','stroke-opacity':.55,'stroke-width':.46,class:'map-ink'}),provincialLines);
+    for(const entry of geometry.lines) outlines.append(svgNode('path',{d:entry[1],fill:'none',stroke:'#c0ced1','stroke-opacity':.72,'stroke-width':.85,class:'map-ink'}));
+    let mountedAreas=[];
     function makeArea(rec, mode, interactive) {
       const d=geometry.paths[rec.code];
-      if (!d) return null;
+      if(!d) return null;
+      const key=rec.code+'-'+mode+'-'+interactive;
+      let path=areaCache.get(key);
+      if(!path){
+        path=svgNode('path',{d,stroke:mode==='province'?'#b0c5cc':'#abc4ce','stroke-opacity':mode==='province'?.70:.53,'fill-rule':'evenodd',class:interactive?'atlas-area':'map-ink'});
+        if(interactive){
+          path.setAttribute('data-adcode',rec.code);
+          path.setAttribute('aria-label',rec.name);
+          path.append(svgNode('title',{},rec.name));
+        }
+        areaCache.set(key,path);
+      }
       const comparable=scope===national ? (mode!=='province' || ['110000','120000','310000','500000'].includes(rec.code)) : interactive;
       const value=comparable ? colored?.[rec.code] : undefined;
       const known=value!==undefined && value!==null && Number.isFinite(Number(value));
@@ -212,15 +317,14 @@
         fill=known ? grade(Number(value)) : '#637e92';
         opacity=known ? .97 : (comparable ? .90 : .82);
       }
-      const props={d,fill,'fill-opacity':opacity,stroke:mode==='province'?'#b0c5cc':'#abc4ce','stroke-opacity':mode==='province'?.70:.53,'stroke-width':mode==='province'?.83:(scope===national?.38:.8),'fill-rule':'evenodd',class:interactive?'atlas-area':'map-ink'};
-      if(interactive) Object.assign(props,{'data-adcode':rec.code,'aria-label':rec.name});
-      const path=svgNode('path',props);
-      if(interactive) path.append(svgNode('title',{},rec.name));
+      path.setAttribute('fill',fill);
+      path.setAttribute('fill-opacity',opacity);
+      path.setAttribute('stroke-width',mode==='province'?.83:(scope===national?.38:.8));
       return path;
     }
     function drawGeography() {
-      areas.replaceChildren();outlines.replaceChildren();
-      const add=(rec,mode,active)=>{const path=makeArea(rec,mode,active);if(path) areas.append(path);};
+      const next=[];
+      const add=(rec,mode,active)=>{const path=makeArea(rec,mode,active);if(path)next.push(path);};
       for(const rec of provinces) add(rec,'province',scope===national);
       if(scope===national) {
         for(const rec of nationalAreas) add(rec,'city',true);
@@ -228,126 +332,190 @@
       } else {
         const region=api.get(scope);labels=api.children(scope);
         if(region.level==='city') {
-          const siblings=api.children(region.parent);
-          for(const rec of siblings) if(rec.code!==scope) add(rec,'city',false);
+          for(const rec of api.children(region.parent)) if(rec.code!==scope) add(rec,'city',false);
         }
         for(const rec of labels) add(rec,rec.level,true);
         if(!labels.length) add(region,region.level,true);
       }
-      outlines.append(svgNode('path',{d:geometry.rivers,fill:'none',stroke:'#82b7cc','stroke-opacity':.55,'stroke-width':.46,class:'map-ink'}));
-      if(scope===national) for(const rec of provinces) outlines.append(svgNode('path',{d:geometry.paths[rec.code],fill:'none',stroke:'#bad0d6','stroke-opacity':.62,'stroke-width':.78,class:'map-ink'}));
-      for(const entry of geometry.lines) outlines.append(svgNode('path',{d:entry[1],fill:'none',stroke:'#c0ced1','stroke-opacity':.72,'stroke-width':.85,class:'map-ink'}));
+      if(next.length!==mountedAreas.length || next.some((path,i)=>path!==mountedAreas[i])){
+        areas.replaceChildren(...next);mountedAreas=next;
+      }
+      visible(provincialLines,scope===national);
       drawSelection();drawInset();drawMarkers();
     }
     function loadScope() {
       const record=api.get(scope),version=++scopeVersion;
+      scopeNeedsRetry=false;
+      canvas.setAttribute('aria-label','中国行政区划交互地图');
       drawGeography();
-      if(scope===national) return Promise.resolve();
+      if(scope===national || labels.every(rec=>geometry.paths[rec.code]))return Promise.resolve();
       return ensure(record.code.slice(0,2)+'0000').then(()=>{
-        if(version===scopeVersion && !destroyed) drawGeography();
+        if(version===scopeVersion && !destroyed)drawGeography();
       }).catch(()=>{
-        if(version===scopeVersion && !destroyed) canvas.setAttribute('aria-label','地区边界加载失败，可重新选择地区');
+        if(version===scopeVersion && !destroyed){
+          scopeNeedsRetry=true;
+          canvas.setAttribute('aria-label','地区边界加载失败，可重新选择地区');
+        }
       });
     }
+    const pointers = new Map();
+    let tap = null, lastTap = null;
+    function cancelGesture() {
+      const captured = [...pointers.keys()];
+      pointers.clear(); tap = null; lastTap = null;
+      for (const id of captured) {
+        if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+      }
+    }
+    function fitScope() {
+      cancelGesture();
+      fit();
+    }
     function setScope(code) {
-      const record=api.get(code);
-      if(!record) return;
-      const nextScope=record.level==='county' ? record.parent : record.code;
-      const changed=nextScope!==scope;
-      scope=nextScope;
-      fit();const loading=loadScope();
-      if(changed) options.onScope?.(api.get(scope));
-      return loading;
+      const record = api.get(code);
+      if (!record) return;
+      const next = record.level === 'county' ? record.parent : record.code;
+      if (next === scope) {
+        fitScope();
+        return scopeNeedsRetry ? loadScope() : Promise.resolve();
+      }
+      scope = next;
+      fitScope();
+      options.onScope?.(api.get(scope));
+      return loadScope();
     }
-    function select(code, preferences={}) {
-      const record=api.get(code);
-      if(!record) return;
-      selected=record.code;
-      if(preferences.drill) return setScope(selected);
-      drawSelection(); drawMarkers();
+    function select(code, preferences = {}) {
+      const record = api.get(code);
+      if (!record) return;
+      const changed = record.code !== selected;
+      selected = record.code;
+      if (preferences.drill) {
+        const next = record.level === 'county' ? record.parent : record.code;
+        if (changed && next === scope) drawSelection();
+        return setScope(selected);
+      }
+      if (changed) { drawSelection(); drawMarkers(); }
     }
-    function choose(code, drillRequested=false) {
-      const rec=api.get(code);
-      if(!rec) return;
-      select(code,{drill:drillRequested});
-      options.onSelect?.(rec);
+    function choose(code, drill = false) {
+      const record = api.get(code);
+      if (!record) return;
+      select(code, {drill});
+      options.onSelect?.(record);
     }
-    function zoomAt(factor,x=width/2,y=height/2) {
-      if(!Number.isFinite(factor) || factor<=0) return;
-      const b=currentBounds();
-      const baseline=Math.min(width/(b[2]-b[0]),height/(b[3]-b[1]));
-      const next=Math.max(baseline*.55,Math.min(baseline*26,scale*factor));
-      const ratio=next/scale;
-      tx=x-(x-tx)*ratio;ty=y-(y-ty)*ratio;scale=next;
-      updateTransform();
+    function zoomAt(factor, x = width / 2, y = height / 2, nextX = x, nextY = y) {
+      if (!Number.isFinite(factor) || factor <= 0) return;
+      const minimum = fitScale();
+      const next = Math.max(minimum, Math.min(minimum * maxZoom, scale * factor));
+      if (factor < 1 && next <= minimum * 1.0000001) { fit(); return; }
+      const ratio = next / scale;
+      boundedMove(nextX - (x - tx) * ratio, nextY - (y - ty) * ratio, next);
     }
-    let initialFrame=true;
-    const resize = () => {
-      const rect=container.getBoundingClientRect();
-      if(rect.width<1 || rect.height<1) return;
-      const oldWidth=width,oldHeight=height;
-      width=rect.width;height=rect.height;
-      canvas.setAttribute('viewBox','0 0 '+width+' '+height);
-      if(initialFrame || Math.abs(width-oldWidth)>120 || Math.abs(height-oldHeight)>100) {fit();initialFrame=false;}
-      else {tx+=(width-oldWidth)/2;ty+=(height-oldHeight)/2;updateTransform();}
+    let initialFrame = true;
+    function resize() {
+      const rect = container.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) return;
+      if (!initialFrame && width === rect.width && height === rect.height) return;
+      const ratio = scale / fitScale();
+      const worldX = (width / 2 - tx) / scale, worldY = (height / 2 - ty) / scale;
+      width = rect.width; height = rect.height;
+      canvas.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+      if (initialFrame) { fit(); initialFrame = false; }
+      else {
+        const next = fitScale() * ratio;
+        boundedMove(width / 2 - worldX * next, height / 2 - worldY * next, next);
+      }
       drawInset();
-    };
-    let drag=null, suppressClick=false, pinchSpan=null, lastActivation=null;
-    const fingers = new Map();
-    const span=()=>{const p=[...fingers.values()];return Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);};
-    function viewportPoint(event) {const r=canvas.getBoundingClientRect();return {x:event.clientX-r.left,y:event.clientY-r.top};}
-    canvas.addEventListener('pointerdown',event=>{
-      if(event.button!==0) return;
-      const p=viewportPoint(event);fingers.set(event.pointerId,p);
-      if(fingers.size===1){drag={...p,baseX:tx,baseY:ty};suppressClick=false;}
-      if(fingers.size===2){pinchSpan=span();drag=null;suppressClick=true;}
-    });
-    canvas.addEventListener('pointermove',event=>{
-      if(!fingers.has(event.pointerId))return;
-      const p=viewportPoint(event);fingers.set(event.pointerId,p);
-      if(fingers.size===2) {
-        const distance=span(),positions=[...fingers.values()];
-        if(pinchSpan>0)zoomAt(distance/pinchSpan,(positions[0].x+positions[1].x)/2,(positions[0].y+positions[1].y)/2);
-        pinchSpan=distance;
-      } else if(drag) {
-        const dx=p.x-drag.x,dy=p.y-drag.y;
-        if(Math.hypot(dx,dy)>4) {
-          if(!suppressClick)canvas.setPointerCapture(event.pointerId);
-          suppressClick=true;tx=drag.baseX+dx;ty=drag.baseY+dy;updateTransform();
-        }
+    }
+    function viewportPoint(event) {
+      const r = canvas.getBoundingClientRect();
+      return {x: event.clientX - r.left, y: event.clientY - r.top};
+    }
+    function pairGeometry() {
+      const [a, b] = pointers.values();
+      return {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, span: Math.hypot(a.x - b.x, a.y - b.y)};
+    }
+    canvas.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      const point = viewportPoint(event);
+      pointers.set(event.pointerId, point);
+      canvas.setPointerCapture(event.pointerId);
+      if (pointers.size === 1) {
+        tap = {...point, code: event.target.closest('[data-adcode]')?.getAttribute('data-adcode')};
+      } else {
+        tap = null; lastTap = null;
       }
     });
-    function release(event) {fingers.delete(event.pointerId);drag=null;pinchSpan=null;}
-    canvas.addEventListener('pointerup',release);
-    canvas.addEventListener('pointercancel',release);
-    canvas.addEventListener('pointerleave',event=>{if(!canvas.hasPointerCapture(event.pointerId))release(event);});
-    canvas.addEventListener('click',event=>{
-      if(suppressClick){suppressClick=false;return;}
-      const code=event.target.closest('[data-adcode]')?.getAttribute('data-adcode');
-      if(!code)return;
-      const now=performance.now(), twice=lastActivation?.code===code && now-lastActivation.time<480;
-      lastActivation={code,time:now};
-      choose(code,twice);
+    canvas.addEventListener('pointermove', event => {
+      const previous = pointers.get(event.pointerId);
+      if (!previous) return;
+      const point = viewportPoint(event);
+      if (pointers.size === 2) {
+        const from = pairGeometry();
+        pointers.set(event.pointerId, point);
+        const to = pairGeometry();
+        if (from.span > 1 && to.span > 1) zoomAt(to.span / from.span, from.x, from.y, to.x, to.y);
+        return;
+      }
+      pointers.set(event.pointerId, point);
+      if (pointers.size !== 1) return;
+      const anchor = tap || previous;
+      const dx = point.x - anchor.x, dy = point.y - anchor.y;
+      if (tap && Math.hypot(dx, dy) <= 5) return;
+      tap = null; lastTap = null;
+      boundedMove(tx + dx, ty + dy, scale);
     });
-    canvas.addEventListener('wheel',event=>{
+    function release(event) {
+      if (!pointers.delete(event.pointerId)) return;
+      const activation = tap;
+      tap = null;
+      if (event.type !== 'pointerup') { lastTap = null; return; }
+      if (!activation?.code || pointers.size) return;
+      const point = viewportPoint(event), now = performance.now();
+      if (Math.hypot(point.x - activation.x, point.y - activation.y) > 5) return;
+      const twice = lastTap?.code === activation.code && now - lastTap.time < 430
+        && Math.hypot(lastTap.x - point.x, lastTap.y - point.y) < 16;
+      lastTap = twice ? null : {...point, code: activation.code, time: now};
+      choose(activation.code, twice);
+    }
+    canvas.addEventListener('pointerup', release);
+    canvas.addEventListener('pointercancel', release);
+    canvas.addEventListener('lostpointercapture', event => {if (event.target === canvas) release(event);});
+    window.addEventListener('blur', cancelGesture);
+    // Pointer taps are handled above. Keyboard/assistive activations may send only click.
+    canvas.addEventListener('click', event => {
+      if (event.detail !== 0 || event.pointerType) return;
+      const code = event.target.closest('[data-adcode]')?.getAttribute('data-adcode');
+      if (code) choose(code);
+    });
+    canvas.addEventListener('wheel', event => {
+      if (!event.deltaY) return;
+      const minimum = fitScale();
+      const [x, y] = centeredOffset(scale);
+      const atHome = scale <= minimum * 1.0001 && Math.abs(tx - x) < .5 && Math.abs(ty - y) < .5;
+      if (!event.ctrlKey && ((event.deltaY > 0 && atHome) || (event.deltaY < 0 && scale >= minimum * maxZoom))) return;
       event.preventDefault();
-      const p=viewportPoint(event); zoomAt(Math.exp(-Math.max(-140,Math.min(140,event.deltaY))*.002),p.x,p.y);
-    },{passive:false});
-    canvas.addEventListener('keydown',event=>{
-      if(event.key==='Enter' || event.key===' ') {
-        const code=event.target.closest('[data-adcode]')?.getAttribute('data-adcode');
-        if(code){event.preventDefault(); choose(code,event.shiftKey);}
-      } else if(['+','=','-','Home'].includes(event.key)) {
-        event.preventDefault();if(event.key==='Home')setScope(national);else zoomAt(event.key==='-'?.8:1.25);
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1;
+      const delta = Math.max(-180, Math.min(180, event.deltaY * unit));
+      const point = viewportPoint(event);
+      zoomAt(Math.exp(-delta * (event.ctrlKey ? .009 : .0025)), point.x, point.y);
+    }, {passive:false});
+    canvas.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        const code = event.target.closest('[data-adcode]')?.getAttribute('data-adcode');
+        if (code) { event.preventDefault(); choose(code, event.shiftKey); }
+      } else if (['+','=','-','Home'].includes(event.key)) {
+        event.preventDefault();
+        if (event.key === 'Home') setScope(national);
+        else zoomAt(event.key === '-' ? 1 / 1.35 : 1.35);
       }
     });
     const observer = new ResizeObserver(resize); observer.observe(container);
     resize();loadScope();
     return {
-      select, drill:setScope, reset:()=>setScope(national), zoomBy:factor=>zoomAt(factor),
+      select, drill:setScope, reset:()=>setScope(national), fitScope, zoomBy:factor=>zoomAt(factor),
       setValues(values) { colored=values;drawGeography(); },
       getScope:()=>api.get(scope),
-      destroy(){destroyed=true;observer.disconnect();canvas.remove();},
+      destroy(){destroyed=true;cancelGesture();window.removeEventListener('blur',cancelGesture);cancelAnimationFrame(viewFrame);observer.disconnect();canvas.remove();},
     };
   };
 })();
