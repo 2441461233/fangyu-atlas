@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f5f5f1">
+<title>方域 · 中国地域人文图谱</title>
+<meta name="description" content="从市到县，在中国地图上探索民族构成、地区人文与当地故事。">
+<link rel="icon" href="assets/mark.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css">
+<script src="geo.js" defer></script><script src="atlas-map.js" defer></script>
+<script src="population.js" defer></script><script src="regions.js" defer></script><script src="heights.js" defer></script><script src="culture.js" defer></script><script src="monuments.js" defer></script><script src="app.js" defer></script>
+</head>
+<body>
+<header class="mast"><div class="wrap mast-in">
+<a class="brand" href="./" aria-label="方域首页"><img src="assets/mark.svg" alt="" width="41" height="41"><span class="brand-name">方域</span><span class="brand-roman">FANGYU<br>ATLAS</span></a>
+<nav aria-label="主导航"><button class="nav-active" id="nav-map" aria-current="page">地图探索</button><button id="nav-index">地区索引</button></nav>
+<button class="source-nav" id="open-sources" aria-label="资料来源"><i data-icon="book"></i><span>资料来源</span></button>
+</div></header>
+<main class="wrap">
+<section class="title-row">
+<div><h1>中国地域人文图谱<span class="title-dot">.</span></h1><p>在地图上选择一座城市或县区，认识生活在这里的人。</p></div>
+<div class="search-box"><i data-icon="search"></i><input id="search" placeholder="搜索城市、县区或自治州" aria-label="搜索地区" aria-expanded="false" aria-controls="search-results" autocomplete="off" role="combobox"><kbd>/</kbd><div class="search-results" id="search-results" role="listbox" hidden></div></div>
+</section>
+<div class="explorer">
+<section class="map-card" aria-label="中国互动地图">
+<header class="map-head"><span class="map-title"><i data-icon="map"></i><span id="map-heading">全国地图</span></span><button id="layer-btn" class="layer"><i data-icon="layers"></i><span id="layer-label">地图图层</span><i data-icon="chevron"></i></button></header>
+<div class="map-stage"><div id="atlas-map" aria-label="选择地图上的地区"></div><div class="compass" aria-hidden="true"><b>N</b><svg viewBox="0 0 22 36"><path d="M11 1 19 32 11 24Z" fill="#e8ebdc"/><path d="M11 1 3 32 11 24Z" fill="#78a1b9"/></svg></div>
+<div class="map-tools"><button id="map-plus" aria-label="放大地图" title="放大"><i data-icon="plus"></i></button><button id="map-minus" aria-label="缩小地图" title="缩小"><i data-icon="minus"></i></button><button id="map-reset" aria-label="返回全国地图" title="全国视图"><i data-icon="target"></i></button></div></div>
+<div class="map-legend"><div id="legend"><span class="key-dot"></span>精选地区<span class="key-active"></span>当前选中</div><button class="map-credit" id="map-source">天地图 · 地图资料</button></div>
+<div class="places"><span class="places-label"><i data-icon="compass"></i>快速探索</span><div id="quick-places"></div></div>
+</section>
+<section class="profile-card" id="profile-card" aria-live="polite">
+<header class="region-head" id="region-head"><div class="region-copy"><div class="region-path" id="region-path"></div><h2 id="region-name">延边朝鲜族自治州</h2><div id="tags" class="tags"></div></div></header>
+<div class="pop-block"><div class="section-title"><h3><i data-icon="chart"></i><span id="pop-heading">民族构成</span></h3><button id="pop-info" class="round-info" aria-label="民族统计来源" title="民族统计来源"><i data-icon="info"></i></button></div>
+<p class="meta" id="pop-meta"></p><div id="topic-value" hidden></div><div id="pop-body"></div><div id="population-source"></div></div>
+<div class="profile-footer"><button id="explore-children"><i data-icon="grid"></i><span>浏览下辖地区</span><i data-icon="right"></i></button></div>
+</section></div>
+<div class="lower">
+<section class="detail-card faces"><div class="detail-head"><h3><i data-icon="scan"></i>人物图像与身高</h3><span class="tag-ai"><i data-icon="spark"></i>AI 人物示意</span></div>
+<div id="physical-body"></div></section>
+<section class="detail-card stories"><div class="detail-head"><h3><i data-icon="scroll"></i>地方故事与人物</h3><button class="text-button" id="all-stories">查看全部<i data-icon="right"></i></button></div>
+<div id="story-list"></div></section>
+</div>
+<footer><span><span class="foot-brand">方域</span> 中国地域人文图谱</span><button id="foot-sources">数据与制图说明</button></footer>
+</main>
+<dialog id="sheet"><div class="dialog-head"><h2 id="sheet-title"></h2><button id="sheet-close" class="icon-btn" aria-label="关闭"><i data-icon="x"></i></button></div><div id="sheet-content"></div></dialog>
+</body>
+</html>
