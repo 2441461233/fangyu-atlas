@@ -146,6 +146,13 @@
       tx = nextX; ty = nextY; scale = atScale;
       updateTransform();
     }
+    function panWithTwoFingers(dx, dy) {
+      const previousY = ty;
+      boundedMove(tx + dx, ty + dy, scale);
+      // At the overview's vertical edge, pass just the unused motion to the page.
+      if (scale > fitScale() * 1.0001 || Math.abs(dx) > Math.abs(dy)) return 0;
+      return dy - (ty - previousY);
+    }
     function inScreen(x,y,margin = 12) { return x >= margin && y > margin && x <= width - margin && y < height - margin; }
     function textNode(label, x, y, attrs) {
       return svgNode('text', {x, y, class: 'map-label', 'font-size': 10, fill: '#b8ced8', ...attrs}, label);
@@ -451,16 +458,14 @@
       const start = gesture.start;
       const dxA = pair.a.clientX - start.a.clientX, dxB = pair.b.clientX - start.b.clientX;
       const dyA = pair.a.clientY - start.a.clientY, dyB = pair.b.clientY - start.b.clientY;
-      const dy = Math.abs(pair.y - start.y);
       const centerTravel = Math.hypot(pair.x - start.x, pair.y - start.y);
       const spread = Math.abs(pair.span - start.span);
-      // Common vertical travel wins over incidental changes in finger spacing.
-      const bothVertical = Math.abs(dyA) >= Math.max(2, Math.abs(dxA))
-        && Math.abs(dyB) >= Math.max(2, Math.abs(dxB));
-      if (dyA * dyB > 0 && dy >= 5 && (bothVertical || dy >= spread * .72)) return 'scroll';
-      if (spread < Math.max(7, start.span * .025) || spread < centerTravel * 1.15) return null;
       const travelA = Math.hypot(dxA, dyA);
       const travelB = Math.hypot(dxB, dyB);
+      // Parallel fingers can travel at different speeds during a diagonal drag.
+      const aligned = dxA * dxB + dyA * dyB > .5 * travelA * travelB;
+      if (Math.min(travelA, travelB) >= 2 && centerTravel >= 4 && aligned) return 'pan';
+      if (spread < Math.max(7, start.span * .025) || spread < centerTravel * 1.15) return null;
       if (Math.min(travelA, travelB) >= 2) return 'pinch';
       // A stationary finger can anchor a pinch. Briefly wait for the other
       // contact to catch up before interpreting an asynchronous swipe as one.
@@ -474,12 +479,16 @@
       const pair = touchPair(event);
       if (!pair) return;
       const from = twoFinger.previous;
-      twoFinger.mode ??= recognizeTwoFinger(twoFinger, pair);
+      const intent = recognizeTwoFinger(twoFinger, pair);
+      if (intent) {
+        twoFinger.mode = intent;
+        twoFinger.start = pair;
+        twoFinger.firstMotion = null;
+      }
       if (!twoFinger.mode) return;
-      if (twoFinger.mode === 'scroll') {
-        // Coordinates are relative to the screen so moving the page cannot
-        // feed back into the next scroll delta.
-        window.scrollBy({top: from.y - pair.y, behavior: 'instant'});
+      if (twoFinger.mode === 'pan') {
+        const rest = panWithTwoFingers(pair.x - from.x, pair.y - from.y);
+        if (rest) window.scrollBy({top: -rest, behavior: 'instant'});
       } else if (from.span > 1 && pair.span > 1) {
         const rect = canvas.getBoundingClientRect();
         zoomAt(pair.span / from.span, from.x - rect.left, from.y - rect.top,
@@ -536,14 +545,22 @@
       if (code) choose(code);
     });
     canvas.addEventListener('wheel', event => {
-      // Browsers expose trackpad pinching as Ctrl+wheel. Ordinary wheel
-      // events (including inertial trackpad scrolling) belong to the page.
-      if (!event.ctrlKey || !event.deltaY) return;
-      event.preventDefault();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1;
-      const delta = Math.max(-180, Math.min(180, event.deltaY * unit));
-      const point = viewportPoint(event);
-      zoomAt(Math.exp(-delta * .009), point.x, point.y);
+      if (!event.cancelable) return;
+      if (event.ctrlKey) {
+        if (!event.deltaY) return;
+        event.preventDefault();
+        const delta = Math.max(-180, Math.min(180, event.deltaY * unit));
+        const point = viewportPoint(event);
+        zoomAt(Math.exp(-delta * .009), point.x, point.y);
+        return;
+      }
+      const dx = -event.deltaX * unit, dy = -event.deltaY * unit;
+      if (!dx && !dy) return;
+      const rest = panWithTwoFingers(dx, dy);
+      if (rest === dy && dy && !dx) return;
+      event.preventDefault();
+      if (rest) window.scrollBy({top: -rest, behavior: 'instant'});
     }, {passive:false});
     canvas.addEventListener('keydown', event => {
       if (event.key === 'Enter' || event.key === ' ') {
