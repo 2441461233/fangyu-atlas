@@ -56,6 +56,7 @@
   }
   const style = document.createElement('style');
   style.textContent = `
+  .map-stage{touch-action:none}
   .atlas-cartography{display:block;width:100%;height:100%;min-height:1px;background:#193c65;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;overflow:hidden}
   .atlas-cartography:active{cursor:grabbing}
   .atlas-cartography text{font-family:"PingFang SC","Microsoft YaHei",sans-serif}
@@ -70,6 +71,7 @@
   document.head.append(style);
   api.mount = (container, options = {}) => {
     if (!(container instanceof Element)) throw new Error('需要提供地图容器');
+    const gestureSurface = container.closest('.map-stage') || container;
     const id = 'atlas-map-' + ++sequence;
     const canvas = svgNode('svg', {class: 'atlas-cartography', role: 'group', 'aria-label': '中国行政区划交互地图', tabindex: '0'});
     const defs = svgNode('defs');
@@ -145,13 +147,6 @@
       if (scale === atScale && tx === nextX && ty === nextY) return;
       tx = nextX; ty = nextY; scale = atScale;
       updateTransform();
-    }
-    function panWithTwoFingers(dx, dy) {
-      const previousY = ty;
-      boundedMove(tx + dx, ty + dy, scale);
-      // At the overview's vertical edge, pass just the unused motion to the page.
-      if (scale > fitScale() * 1.0001 || Math.abs(dx) > Math.abs(dy)) return 0;
-      return dy - (ty - previousY);
     }
     function inScreen(x,y,margin = 12) { return x >= margin && y > margin && x <= width - margin && y < height - margin; }
     function textNode(label, x, y, attrs) {
@@ -367,7 +362,16 @@
     }
     const pointers = new Map();
     let tap = null, lastTap = null, twoFinger = null;
+    let lastWheelTime = -Infinity, wheelFromMap = false, wheelTimer = 0;
+    function releaseWheelCapture() {
+      document.removeEventListener('wheel', continueWheelOutside, true);
+      clearTimeout(wheelTimer);
+      wheelTimer = 0;
+    }
     function cancelGesture() {
+      releaseWheelCapture();
+      lastWheelTime = -Infinity;
+      wheelFromMap = false;
       const captured = [...pointers.keys()];
       pointers.clear(); tap = null; lastTap = null; twoFinger = null;
       for (const id of captured) {
@@ -487,8 +491,7 @@
       }
       if (!twoFinger.mode) return;
       if (twoFinger.mode === 'pan') {
-        const rest = panWithTwoFingers(pair.x - from.x, pair.y - from.y);
-        if (rest) window.scrollBy({top: -rest, behavior: 'instant'});
+        boundedMove(tx + (pair.x - from.x), ty + (pair.y - from.y), scale);
       } else if (from.span > 1 && pair.span > 1) {
         const rect = canvas.getBoundingClientRect();
         zoomAt(pair.span / from.span, from.x - rect.left, from.y - rect.top,
@@ -544,24 +547,41 @@
       const code = event.target.closest('[data-adcode]')?.getAttribute('data-adcode');
       if (code) choose(code);
     });
-    canvas.addEventListener('wheel', event => {
+    // Wheel events have no cross-browser gesture-end event. Keep consecutive
+    // samples with their starting surface, even if Chrome retargets a sample.
+    const wheelIdleMs = 180;
+    function trackWheelOrigin(event) {
+      if (event.timeStamp - lastWheelTime > wheelIdleMs) {
+        wheelFromMap = gestureSurface.contains(event.target);
+      }
+      lastWheelTime = event.timeStamp;
+      if (wheelFromMap) {
+        if (!wheelTimer) document.addEventListener('wheel', continueWheelOutside, {passive:false, capture:true});
+        clearTimeout(wheelTimer);
+        wheelTimer = setTimeout(releaseWheelCapture, wheelIdleMs);
+      } else if (wheelTimer) {
+        releaseWheelCapture();
+      }
+    }
+    function continueWheelOutside(event) {
+      if (!gestureSurface.contains(event.target)) handleMapWheel(event);
+    }
+    function handleMapWheel(event) {
+      if (!wheelFromMap) return;
+      // Consume the entire gesture, including momentum after the map reaches an edge.
+      if (event.cancelable) event.preventDefault();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1;
-      if (!event.cancelable) return;
       if (event.ctrlKey) {
         if (!event.deltaY) return;
-        event.preventDefault();
         const delta = Math.max(-180, Math.min(180, event.deltaY * unit));
         const point = viewportPoint(event);
         zoomAt(Math.exp(-delta * .009), point.x, point.y);
         return;
       }
-      const dx = -event.deltaX * unit, dy = -event.deltaY * unit;
-      if (!dx && !dy) return;
-      const rest = panWithTwoFingers(dx, dy);
-      if (rest === dy && dy && !dx) return;
-      event.preventDefault();
-      if (rest) window.scrollBy({top: -rest, behavior: 'instant'});
-    }, {passive:false});
+      boundedMove(tx - event.deltaX * unit, ty - event.deltaY * unit, scale);
+    }
+    window.addEventListener('wheel', trackWheelOrigin, {passive:true, capture:true});
+    gestureSurface.addEventListener('wheel', handleMapWheel, {passive:false, capture:true});
     canvas.addEventListener('keydown', event => {
       if (event.key === 'Enter' || event.key === ' ') {
         const code = event.target.closest('[data-adcode]')?.getAttribute('data-adcode');
@@ -578,7 +598,13 @@
       select, drill:setScope, reset:()=>setScope(national), fitScope, zoomBy:factor=>zoomAt(factor),
       setValues(values) { colored=values;drawGeography(); },
       getScope:()=>api.get(scope),
-      destroy(){destroyed=true;cancelGesture();window.removeEventListener('blur',cancelGesture);cancelAnimationFrame(viewFrame);observer.disconnect();canvas.remove();},
+      destroy(){
+        destroyed=true;cancelGesture();
+        window.removeEventListener('blur',cancelGesture);
+        window.removeEventListener('wheel',trackWheelOrigin,true);
+        gestureSurface.removeEventListener('wheel',handleMapWheel,true);
+        cancelAnimationFrame(viewFrame);observer.disconnect();canvas.remove();
+      },
     };
   };
 })();
